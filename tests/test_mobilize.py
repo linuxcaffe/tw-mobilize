@@ -193,7 +193,7 @@ def test_taskwarrior_3_gets_a_loud_warning_but_init_carries_on(home, remote, mon
     out = capsys.readouterr().out
     assert '!!! WARNING: Taskwarrior 3.1.0 is installed' in out
     assert (home / '.task' / '.git').exists(), 'not blocked'
-    assert 'NOT 2.6.x' in out, 'check says so too'
+    assert 'NOT 2.6 or a later 2.x' in out, 'check says so too'
     assert code == 1
     assert asked == [mobilize.TASK_INSTALLER]
 
@@ -1480,3 +1480,18 @@ def test_nb_plugin_a_link_is_never_fetched(home, tmp_path, monkeypatch):
     monkeypatch.setattr(mobilize, 'fetch_bytes', lambda url, timeout=30: pytest.fail('fetched for a link'))
     assert init.step_nb_plugins()
     assert dev.read_text() == '# dev\n' and notes[-1][0] == mobilize.OK
+
+
+# ── 0.10.5: any 2.x from 2.6 on is supported (yoga runs 2.7-dev since 2026-12-22) ──
+
+@pytest.mark.parametrize('v,ok', [('2.6.0', True), ('2.6.3', True), ('2.6.4-dev', True), ('2.7.0-dev', True),
+                                  ('2.10.0', True), ('2.5.3', False), ('3.4.1', False), ('', False), (None, False)])
+def test_supported_versions(v, ok):
+    assert mobilize.supported(v) is ok
+
+
+def test_check_takes_2_7_and_warns_about_3(home, monkeypatch):
+    monkeypatch.setattr(mobilize, 'task_version', lambda: '2.7.0-dev')
+    assert ('task', mobilize.OK, '2.7.0-dev') in mobilize.checks()
+    monkeypatch.setattr(mobilize, 'task_version', lambda: '3.4.1')
+    assert [s for n, s, _ in mobilize.checks() if n == 'task'] == [mobilize.WARN]

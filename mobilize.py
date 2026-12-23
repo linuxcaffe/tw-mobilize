@@ -38,7 +38,7 @@ Commands
                                   station's local.rc, in $VISUAL / $EDITOR.
   mobilize -h                     This help.
 
-Taskwarrior 2.6.2 is what this is written for. 3.x gets a loud warning, not a refusal:
+Taskwarrior 2.6 is what this is written for, and later 2.x is fine. 3.x gets a loud warning, not a refusal:
 nothing here is tested with it, but nothing stops you either.
 
 --data is your gittw repo's fetch URL: needed only when ~/.task isn't cloned yet.
@@ -63,7 +63,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-__version__ = '0.10.4'
+__version__ = '0.10.5'
 # The nb-plugin `nb tw` (tw-nb-interop): the nbnotes hook and the tasknotes notebook need it
 TW_NB_PLUGIN_URL = 'https://raw.githubusercontent.com/linuxcaffe/nb-plugins/main/tw.nb-plugin'
 
@@ -214,6 +214,13 @@ def task_version():
         return None
     r = run(['task', '--version'])
     return r.stdout.strip() if r.returncode == 0 else None
+
+
+
+def supported(v):
+    """Taskwarrior 2.6 or a later 2.x (2.7 uses the same data files); not 3.x."""
+    m = re.match(r'2\.(\d+)', v or '')
+    return bool(m) and int(m.group(1)) >= 6
 
 
 def is_ssh_url(url):
@@ -1740,7 +1747,7 @@ class Init:
         into ~/.local on Linux; a 3.x is replaced only if you say yes. It's ~/.task/scripts/taskwarrior-2.6
         once ~/.task is cloned (tw -I taskwarrior keeps it there); before that, it's downloaded."""
         v = task_version()
-        if v and v.startswith('2.6.'):
+        if supported(v):
             self.note(OK, 'task', v)
             return True
         def install():
@@ -1756,8 +1763,8 @@ class Init:
         if not self.act('task', "install Taskwarrior 2.6.2 (taskwarrior-2.6's install.sh)", install):
             return False
         v = task_version()
-        if v and not v.startswith('2.6.'):    # 3.x, kept: install.sh asked, and the answer was no
-            self.note(WARN, 'task', f'Taskwarrior {v}: not 2.6.x, see the warning below. Carrying on.')
+        if v and not supported(v):    # 3.x, kept: install.sh asked, and the answer was no
+            self.note(WARN, 'task', f'Taskwarrior {v}: not 2.6 or a later 2.x, see the warning below. Carrying on.')
             self.out(TW3_WARNING.format(v=v))
         return True
 
@@ -2485,10 +2492,10 @@ def checks():
     d = task_dir()
 
     v = task_version()
-    if v and v.startswith('2.6.'):
+    if supported(v):
         add('task', OK, v)
     elif v:
-        add('task', WARN, f'{v}: NOT 2.6.x. Untested with the fleet; use at your own risk')
+        add('task', WARN, f'{v}: NOT 2.6 or a later 2.x. Untested with the fleet; use at your own risk')
     else:
         add('task', FAIL, 'not installed: tw -I taskwarrior (or mobilize init)')
 
