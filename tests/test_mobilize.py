@@ -839,6 +839,43 @@ def test_the_0_10_1_m_sync_is_replaced_when_untouched():
     assert '960697077910ee4208b6b990b98193cb6a4c6cf64b3a7a18e6e4efa1b6e6955a' in mobilize.OLD_SCRIPTS['m-sync']
 
 
+@pytest.mark.parametrize('answer,rc,back', [
+    ('No jobs found', '', '900000'),
+    ('No jobs found', 'mobilize.msync.every = 30m  # less often\n', '1800000'),
+    ('No jobs found', 'mobilize.msync.every = 5\n', '900000'),       # Android's floor
+    ('No jobs found', 'mobilize.msync.every = off\n', None),
+    ('Pending Job 7302: x\nPending Job 7301: y', '', None),            # there
+    ('Pending Job 7302: x', '', '900000'),                             # only the after-save one
+    ('', '', None),                                                    # no answer: leave it
+])
+def test_m_sync_puts_a_dropped_job_back(tmp_path, answer, rc, back):
+    """Android dropped job 7301 on s5 on 2026-11-07, 'persisted' or not; nobody noticed for six weeks."""
+    bin_, h, calls = tmp_path / 'bin', tmp_path / 'h', tmp_path / 'calls'
+    bin_.mkdir()
+    (h / '.task').mkdir(parents=True)
+    (h / 'nb').mkdir()
+    (h / '.termux').mkdir()
+    (h / '.task' / 'local.rc').write_text(rc)
+    (tmp_path / 'answer').write_text(answer)
+    js, job = bin_ / 'termux-job-scheduler', h / '.termux' / 'm-sync-job'
+    js.write_text(f'#!/bin/sh\n[ "$1" = --pending ] && exec cat {tmp_path / "answer"}\necho "$@" >> {calls}\n')
+    job.write_text(mobilize.M_SYNC_JOB_TEXT)
+    for p in (js, job):
+        p.chmod(0o755)
+    script = tmp_path / 'm-sync'
+    script.write_text(mobilize.M_SYNC_TEXT)
+    env = dict(os.environ, HOME=str(h), NB_DIR=str(h / 'nb'), M_SYNC_BIN=str(bin_),
+               M_SYNC_LOG=str(tmp_path / 'log'), TMPDIR=str(tmp_path))
+    r = subprocess.run(['bash', str(script)], env=env, capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    if back is None:
+        assert not calls.exists()
+    else:
+        assert calls.read_text() == (f'--job-id 7301 --script {job} --period-ms {back} '
+                                     '--network any --persisted true\n')
+        assert 'job was gone: back' in (tmp_path / 'log').read_text()
+
+
 def test_m_sync_is_valid_bash():
     r = subprocess.run(['bash', '-n'], input=mobilize.M_SYNC_TEXT, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr

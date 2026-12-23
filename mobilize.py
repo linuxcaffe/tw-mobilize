@@ -785,7 +785,8 @@ OLD_SCRIPTS = {
                  'eb228cbc5530e3d286137ee489ef15718a3edc4ff1467217753d950f006545bf'},
     'm-sync': {'88cba17329d8bd21fa674886d7a185005236bce35debd07c416348593e4c8659',
                '6777b9564e21d36a7ad9899b6ad2df5884606fa295fd5ebc858fcdc8d0c6dcdc',
-               '960697077910ee4208b6b990b98193cb6a4c6cf64b3a7a18e6e4efa1b6e6955a'},
+               '960697077910ee4208b6b990b98193cb6a4c6cf64b3a7a18e6e4efa1b6e6955a',
+               'ef300b5e697b96f3671f855e11e0c9b217d4076ecc51573de78078ea93f6f948'},
 }
 
 
@@ -1508,6 +1509,23 @@ trap 'rmdir "$LOCK"' EXIT
 # background, quietly; nothing happens when it isn't running
 ("$P/curl" -s -m 60 -o /dev/null -X POST "${M_SYNC_TW_WEB:-http://localhost:5000}/api/version/check" \
     </dev/null >/dev/null 2>&1 &)
+
+# Android drops the scheduled job now and then, persisted or not (on s5 it was gone for six weeks
+# before anyone noticed): any run, by hand or after a saved note, puts it back (0.10.6)
+keep_job() {
+    local job=$HOME/.termux/m-sync-job every pending
+    [ -x "$job" ] && [ -x "$P/termux-job-scheduler" ] || return 0
+    every=$(cat "$HOME/.task/config/mobilize.rc" "$HOME/.task/local.rc" 2>/dev/null |
+        sed -n 's/^ *mobilize\.msync\.every *= *\([^ #]*\).*/\1/p' | tail -n 1)
+    every=${every:-15}; every=${every%m}
+    case $every in no|off|false|0) return 0 ;; *[!0-9]*) every=15 ;; esac
+    [ "$every" -ge 15 ] || every=15
+    pending=$(timeout 30 "$P/termux-job-scheduler" --pending 2>/dev/null) || return 0
+    case $pending in ''|*"Job 7301:"*) return 0 ;; esac   # no answer, or it's there
+    timeout 30 "$P/termux-job-scheduler" --job-id 7301 --script "$job" --period-ms $((every * 60000)) \
+        --network any --persisted true >/dev/null 2>&1 && log "the scheduled job was gone: back, every $every minutes"
+}
+keep_job
 
 if [ $# -gt 0 ]; then names=("$@"); else mapfile -t names < <(shared); fi
 if [ ${#names[@]} -eq 0 ]; then
