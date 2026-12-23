@@ -10,7 +10,7 @@ base_url=https://raw.githubusercontent.com/linuxcaffe/tw-mobilize/main
 files=mobilize.py:script:~/.task/scripts/mobilize,README.md:doc
 tags=android, termux, setup, stations, sync, gittw, tw-web
 
-checksums=ba526fcfd5215dc2445a283c250fd1b298bddeff8170325f4b21111ba07b49e8,69fe15bcb39f9616c64e11300399d3320fac93abc0e64cbe1baf0f29c79ac5f2
+checksums=3de32e4ab5cc4a439493969fd2e0369bc9d72d7f01db7750b3ab934123c843ef,8b649e0f300296dd5c5c9cc16383baf5babf81fdd8acea39303422a35b5fc5fe
 
 author=linuxcaffe + Claude
 license=MIT
