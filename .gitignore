@@ -4,3 +4,9 @@ __pycache__/
 
 # editor swap files
 *.swp
+
+# Added by make-awesome.py --gitignore
+logs/
+dev/
+claude/
+*.orig
