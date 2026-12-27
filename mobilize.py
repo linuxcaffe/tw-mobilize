@@ -1165,12 +1165,13 @@ T_QUICK_TEXT = r'''#!/data/data/com.termux/files/usr/bin/bash
 # clock keeps running. One tap logs a dot-alias (timelog.dot-alias.* in timelog.rc) or a recent
 # entry again; it asks how long when an alias has no time.
 # While you're in, an ongoing notification says so (account, since when) with Out and Menu
-# buttons; clocking out removes it. The icon turns green (in) or red (out) in the Termux:Widget
-# list; Android never redraws a single shortcut's icon. A toast says what t did. Written by
+# buttons, both for the clock; clocking out removes it. t-quick opens on the side it was left on.
+# The icon is green (in), red (out) or blue (left on the dots) in the Termux:Widget list; Android never redraws a single shortcut's icon. A toast says what t did. Written by
 # `mobilize init`, which leaves it alone once it's edited.
 #
-#   t-quick             the menu
+#   t-quick             the side it was left on
 #   t-quick .           the dots
+#   t-quick clock       the clock
 #   t-quick out         clock out (the notification's Out button)
 #   t-quick --refresh   bring the notification and icon in line with t (say after `t in` in a shell)
 P=${T_QUICK_BIN:-/data/data/com.termux/files/usr/bin}   # tests run it on a desktop with their own
@@ -1178,6 +1179,7 @@ export PATH="$P:$PATH"
 T=$HOME/.task/scripts/t
 SELF=$HOME/.shortcuts/tasks/t-quick
 ICONS=$HOME/.shortcuts/icons
+FOCUS=$HOME/.local/state/t-quick-focus   # dots or clock: the side it was left on
 
 # t's own `#!/usr/bin/env bash` can fail in the widget's bare environment; no stdin (t's
 # prompts take the default), no colours
@@ -1221,6 +1223,8 @@ clock_row() {
     else echo "🔴 t   OUT${account:+  (last: $account)}"; fi
 }
 
+focus() { mkdir -p "${FOCUS%/*}" && echo "$1" > "$FOCUS"; }
+
 # ── the dots ──
 # recent_dots: "account<tab>time" of the latest entries, newest first
 recent_dots() {
@@ -1257,6 +1261,7 @@ log_dot() {   # account-or-alias time [comment]; asks when there's no time
 
 dots_menu() {
     local rows acct=() time=() name value a q new
+    focus dots
     rows=("•  dots   $(dots_today) today" "$(clock_row)")
     while read -r name value; do
         [ -n "$name" ] || continue
@@ -1285,18 +1290,21 @@ dots_menu() {
 }
 
 refresh() {
+    local icon
     read_status
     if [ "$state" = IN ]; then
         "$P/termux-notification" -i t-quick --ongoing --alert-once --priority low --icon timer \
             -t "IN  $account" -c "since $since" \
-            --action "$P/bash $SELF" \
+            --action "$P/bash $SELF clock" \
             --button1 Out --button1-action "$P/bash $SELF out" \
-            --button2 Menu --button2-action "$P/bash $SELF"
-        cp -f "$ICONS/.t-quick-in.png" "$ICONS/t-quick.png" 2>/dev/null
+            --button2 Menu --button2-action "$P/bash $SELF clock"
+        icon=in
     else
         "$P/termux-notification-remove" t-quick
-        cp -f "$ICONS/.t-quick-out.png" "$ICONS/t-quick.png" 2>/dev/null
+        icon=out
     fi
+    [ "$(cat "$FOCUS" 2>/dev/null)" = dots ] && icon=dots
+    cp -f "$ICONS/.t-quick-$icon.png" "$ICONS/t-quick.png" 2>/dev/null
     # the widget only looks at its icons again when it's asked to
     "$P/am" broadcast -a com.termux.widget.ACTION_REFRESH_WIDGET \
         -n com.termux.widget/.TermuxWidgetProvider >/dev/null 2>&1
@@ -1321,6 +1329,7 @@ clock_in() {   # "account description..."
 
 clock_menu() {
     local a note new rows n=0 accounts=() to=
+    focus clock
     rows=("$(clock_row)" "•  dots   $(dots_today) today")
     if [ "$state" = IN ]; then
         rows+=("Clock out" "Clock out with a note..." "Comment...")
@@ -1354,13 +1363,14 @@ case "$1" in
     --refresh) ;;
     out) do_t out ;;
     .) dots_menu ;;
-    *) clock_menu ;;
+    clock) clock_menu ;;
+    *) if [ "$(cat "$FOCUS" 2>/dev/null)" = dots ]; then dots_menu; else clock_menu; fi ;;
 esac
 refresh
 '''
 
-# t-quick's icons: a white t on green (in) or red (out). t-quick copies one over
-# icons/t-quick.png as the state changes; the two masters sit beside it as dotfiles.
+# t-quick's icons: a white t on green (in), red (out) or blue (left on the dots). t-quick copies
+# one over icons/t-quick.png as the state changes; the masters sit beside it as dotfiles.
 T_ICON_IN_PNG = (
     'iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAMAAABlApw1AAAASFBMVEVHcEwunk8unk8unk8unk8unk8unk8unk8unk8unk8unk8u'
     'nk8unk8unk////9ru4L8/v3J59KXz6hNrGlVsHDk8+mv27x2wIy0PzxFAAAADXRSTlMA7hZpjUG9CVEroNPZzf+8xwAABFlJREFU'
@@ -1399,6 +1409,26 @@ T_ICON_OUT_PNG = (
     'YGmRKvQKT/g1tvCrnMHXmcOv9IdfaxG+2iV+vVH8iq/4NXfxqx7D153Gr/yNX3sdv/o9fv8B/A4Q+D048Lug4Pehwe8E1MD3Ymrw'
     'u2Hh9yPD7wjXwPfka/C7IjbwfSkb/M6gDXxvVk07susUjd6fuIHvEC2O0Jbp9o7dJf1PgITdp/63JdEW7+woNeW1lqGO0f9l8O/a'
     'Uvb1jP5fkEF5mY8OmWJTqVJH+VlW45CpS031StFTm3s3hF9TEsLg+tySjwBD37Vrl7V+As8VJ7bSs16TAAAAAElFTkSuQmCC'
+)
+T_ICON_DOTS_PNG = (
+    'iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAMAAABlApw1AAAASFBMVEVDeM8qZsgqZsgqZsgqZsgqZsgqZsgqZsgqZsgqZsgqZsgq'
+    'ZsgqZsgqZsj///9ok9j8/f7I1/GVs+RKfdBSg9Lj6/itxOpzm9s6cjfvAAAADXRSTlMA7hZpjUG9CVEroNPZzf+8xwAABFlJREFU'
+    'eNrtndmS4yAMRQGz2lG3O2kn//+nU7PV1HTZiRdJcLt8H/PECQLJAiRjTp06derbKbmSO9/HwVoisnaIve9ycQlg6CX7gZY1+Fya'
+    'xXDBW1oj64Nr7p8PnrbJh3ZmIuVIexRzauK/3zf6Pwy156F4Oipf6g0/XIhDl1DHdjriU5egh6+PwD58ZYRMMspKO48lKVmFHcn1'
+    'JKnegVqPkh25SPKKDvjvF52E1JOWeokdtZCmCqz5SJmRJ215VvOPpK/ItxCcpRqyDnL58i/leuPnIQhUUwF8/McJao//KEGh+irg'
+    '4z9C4KgN7fUHyTYCYHf65EitKILEb7yRXaaWlEE3oP1bUaLWtHEh980B9MALYPsycNSiHKIH2OcNMrWpDG1AG4yobxagh3Rhm92Z'
+    'bRjAAq/gtev4WAxxndVDM6I4dv44vs3pgxGgkw3i5AFeTUHXPEAnGkUrADyfgg4A4OkUEAAASSYSVQCeJBsvEAAXwShIBWA5IvIg'
+    'AF4uE6EDsLSTBhiAIPYlrAQQxXJZSgDzNpSBALJULkULIEplQ7UA5mwoQAEEofMMNQDPGIje3v9pdvzj9D4v1pB0fzpuftT/ESz8'
+    'fuNM0gVBgDcBgMC3BOoAeL58XB0Ay+cF6gB89QQFDqCwBUKVADKbG6sE8GUVD3AAA1tCqBIAsYWitQAS17leLQDHlRGqBVC4Pidr'
+    'AWSurHQtgI7ra6YWgJc421b7IqMvp94RECAyOeJqAIPE6bwmgP1WAAQIQCdASwDnIq4NAO8H4D0xfCzkAQE85y2VGgCdxE0/TYAs'
+    'cVdUE6BI3DbWBHASDzY0AZIRCIY0Adhyo5UABpFHY4oAXuTGtCJAFrlzrwhQRN6NKQIkkVcDegBW5umnHoCXeTyvBxBkni7pATj2'
+    'a9PKAN/wvhD8jS0WTzDNAkzyXoArMzEP8CabkeAMhxYA3rkBstTN3Y/5K2dKt78ZbOi+cGnuoWBBLPvQdelA8noT3oOYbOjJkevH'
+    '/fp4MF26TGIvOG4bLl9+cnoxtq+aaf0x936AIveKaWkVswJcJAtSPRQAguBLvqVoiBVA8i3lFhvaC9DJ1oS5jdIAychOwVUYoBMv'
+    'yzPJArx6VH98Cj5HSYBXb+pZ4olREOB1nSSGz4LbJAawpj4MR47uPsoArKnswZPnvb1G2AOwrlQY06n34z5xA6yss8VXX+j2uN4/'
+    'pmkcmQDWFqlCr/CEX2MLv8oZfJ05/Ep/+LUW4atd4tcbxa/4il9zF7/qMXzdafzK3/i11/Gr3+P3H8DvAIHfgwO/Cwp+Hxr8TkAG'
+    'vheTwe+Ghd+PDL8jnIHvyWfwuyIa+L6UBr8zqIHvzSppR0rdcQ1+f2ID3yGaHaGr0+0du0v67x0Ju0/9L0sKR7xzDMnUV8r7GGJu'
+    'YfR/52GrLfnQzuj/BhnBr/PR1gdnGlUq2T971Tj4XJJpXsmV3Pk+DvbnlFg7xN53uTiAoZ86dUpbPwBjISdxzqGdhQAAAABJRU5E'
+    'rkJggg=='
 )
 
 
@@ -2379,6 +2409,7 @@ class Init:
             self.act('t-quick', f'{path}', write)
         icons = Path.home() / '.shortcuts' / 'icons'
         for name, data in (('.t-quick-in.png', T_ICON_IN_PNG), ('.t-quick-out.png', T_ICON_OUT_PNG),
+                           ('.t-quick-dots.png', T_ICON_DOTS_PNG),
                            ('t-quick.png', T_ICON_OUT_PNG)):
             icon = icons / name
             if icon.exists():

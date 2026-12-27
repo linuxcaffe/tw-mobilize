@@ -633,7 +633,7 @@ def test_init_on_termux_gives_t_its_quick_button_once_t_is_there(home, tmp_path,
     notes.clear()
     assert init.step_t_quick()
     assert script.read_text() == mobilize.T_QUICK_TEXT and os.access(script, os.X_OK)
-    for name in ('.t-quick-in.png', '.t-quick-out.png', 't-quick.png'):
+    for name in ('.t-quick-in.png', '.t-quick-out.png', '.t-quick-dots.png', 't-quick.png'):
         assert (icons / name).read_bytes().startswith(b'\x89PNG\r\n\x1a\n'), name
     assert (icons / 't-quick.png').read_bytes() == (icons / '.t-quick-out.png').read_bytes(), 'starts red'
     assert notes[-1][0] == mobilize.YOU and 'termux-api' in notes[-1][1]
@@ -644,7 +644,7 @@ def test_init_on_termux_gives_t_its_quick_button_once_t_is_there(home, tmp_path,
     notes.clear()
     assert init.step_t_quick()
     assert script.read_text() == '#!/bin/sh\necho mine\n', 'one edited by hand is left alone'
-    assert [s for s, _ in notes] == [mobilize.WARN, mobilize.OK, mobilize.OK, mobilize.OK]
+    assert [s for s, _ in notes] == [mobilize.WARN, mobilize.OK, mobilize.OK, mobilize.OK, mobilize.OK]
 
 
 def test_t_quick_is_valid_bash():
@@ -1549,7 +1549,7 @@ def t_quick(tmp_path):
     (home / '.task/config/timelog.rc').write_text(
         f'timelog.file = {home}/x.timeclock\ntimelog.timedot_file = {home}/x.timedot\n'
         'timelog.dot-alias.dog = home:dog-walk 20m\ntimelog.dot-alias.read = leisure:reading\n')
-    for state in ('in', 'out'):
+    for state in ('in', 'out', 'dots'):
         (home / f'.shortcuts/icons/.t-quick-{state}.png').write_text(state)
     # a tap is the row that contains it, a text answer starts with '=', None is Back
     (bin_ / 'termux-dialog').write_text(f'''#!{sys.executable}
@@ -1651,3 +1651,19 @@ def test_init_updates_the_t_quick_it_once_wrote(home, tmp_path, monkeypatch):
         (home / path).write_text(text)
     assert _termux_init([]).step_t_quick()
     assert (home / '.shortcuts/tasks/t-quick').read_text() == mobilize.T_QUICK_TEXT
+
+
+def test_t_quick_opens_on_the_side_it_was_left_on(t_quick):
+    icon = lambda: t_quick.read('.shortcuts/icons/t-quick.png')
+    t_quick('Other account', '=work:kim')
+    assert icon() == 'in' and t_quick.calls.count('t-quick clock') == 2, "the notification's buttons are the clock's"
+    t_quick('dots', None)
+    assert icon() == 'dots', 'flipping is enough, nothing need be logged'
+    rows, = t_quick('dog')
+    assert rows[0].startswith('•  dots') and icon() == 'dots'
+    t_quick(arg='out')
+    assert re.search(r'^o ', t_quick.read('x.timeclock'), re.M) and icon() == 'dots', "clocking out doesn't flip it"
+    rows, _ = t_quick('🔴', None)
+    assert icon() == 'out'
+    rows, = t_quick(None)
+    assert rows[0].startswith('🔴 t   OUT')
