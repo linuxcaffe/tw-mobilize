@@ -63,7 +63,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-__version__ = '0.10.6'
+__version__ = '0.11.0'
 # The nb-plugin `nb tw` (tw-nb-interop): the nbnotes hook and the tasknotes notebook need it
 TW_NB_PLUGIN_URL = 'https://raw.githubusercontent.com/linuxcaffe/nb-plugins/main/tw.nb-plugin'
 
@@ -787,6 +787,7 @@ OLD_SCRIPTS = {
                '6777b9564e21d36a7ad9899b6ad2df5884606fa295fd5ebc858fcdc8d0c6dcdc',
                '960697077910ee4208b6b990b98193cb6a4c6cf64b3a7a18e6e4efa1b6e6955a',
                'ef300b5e697b96f3671f855e11e0c9b217d4076ecc51573de78078ea93f6f948'},
+    't-quick': {'3dfef55d4e4fd3eed5ba3147d96e6948846b8f818bb468e1095bd2bd4bf1a8dd'},
 }
 
 
@@ -1151,20 +1152,28 @@ def hledger_icon():
 # (Termux:Widget icons only redraw when the widget does, so the green/red icon lags).
 
 T_QUICK_TEXT = r'''#!/data/data/com.termux/files/usr/bin/bash
-# t-quick: clock in and out of the timelog (t, ~/.task/scripts/t) through Android popups, no
-# terminal (Termux:Widget runs ~/.shortcuts/tasks/* in the background). One tap, one list:
+# t-quick: the timelog (t, ~/.task/scripts/t) through Android popups, no terminal
+# (Termux:Widget runs ~/.shortcuts/tasks/* in the background). One tap, one list. Its top rows
+# are the header (Android's sheet shows no title):
+#   t  IN account, how long     where you stand; tapping it only refreshes
+#   •  dots, today's total      over to the dots, and back
+# The clock:
 #   out: your recent accounts (most recent first) to clock in to, or Other... for a new one
 #        ("account description", like `t in`)
 #   in:  Clock out, Clock out with a note..., Comment..., or another account to switch to
+# The dots (`t .`): sundries logged after the fact, in a timedot file beside the clock's. The
+# clock keeps running. One tap logs a dot-alias (timelog.dot-alias.* in timelog.rc) or a recent
+# entry again; it asks how long when an alias has no time.
 # While you're in, an ongoing notification says so (account, since when) with Out and Menu
-# buttons; clocking out removes it. The widget icon turns green (in) or red (out), shown the
-# next time the widget redraws. A toast says what t did. Written by `mobilize init`, which
-# leaves it alone once it's edited.
+# buttons; clocking out removes it. The icon turns green (in) or red (out) in the Termux:Widget
+# list; Android never redraws a single shortcut's icon. A toast says what t did. Written by
+# `mobilize init`, which leaves it alone once it's edited.
 #
 #   t-quick             the menu
+#   t-quick .           the dots
 #   t-quick out         clock out (the notification's Out button)
 #   t-quick --refresh   bring the notification and icon in line with t (say after `t in` in a shell)
-P=/data/data/com.termux/files/usr/bin
+P=${T_QUICK_BIN:-/data/data/com.termux/files/usr/bin}   # tests run it on a desktop with their own
 export PATH="$P:$PATH"
 T=$HOME/.task/scripts/t
 SELF=$HOME/.shortcuts/tasks/t-quick
@@ -1182,6 +1191,15 @@ d = json.load(sys.stdin)
 if d.get(\"code\") == -2 or not d.get(\"text\"): sys.exit(1)
 print(d[\"text\"])"
 }
+# choose ROW...: a sheet of rows; sets pick to the index of the one tapped
+choose() {
+    local rows=("$@") IFS=,
+    rows=("${rows[@]//,/ }")   # a comma would split a row in two
+    pick=$("$P/termux-dialog" sheet -v "${rows[*]}" | "$P/python3" -c "import json, sys
+d = json.load(sys.stdin)
+if d.get(\"code\") == -2 or d.get(\"index\") is None: sys.exit(1)
+print(d[\"index\"])")
+}
 
 # t's status: "IN  acct  desc" + "    since 18:26:24  (1h20m elapsed)", or "OUT  last: acct  at …"
 read_status() {
@@ -1190,10 +1208,81 @@ read_status() {
     account=$(printf '%s\n' "$status" | head -1 | awk '$1 == "IN" {print $2} $1 == "OUT" {print $3}')
     [ "$state" = IN ] || state=OUT   # "No timelog entries": no file yet (t in creates it)
     since=$(printf '%s\n' "$status" | sed -n 2p | awk '{print substr($2, 1, 5)}')   # HH:MM
+    elapsed=$(printf '%s\n' "$status" | sed -n '2s/.*(\(.*\) elapsed).*/\1/p')
 }
 read_status
-file=$(t version | sed -n 's/^\(file\|timelog\): *//p' | head -1)
+version=$(t version)
+file=$(printf '%s\n' "$version" | sed -n 's/^\(file\|timelog\): *//p' | head -1)
+dots=$(printf '%s\n' "$version" | sed -n 's/^timedot: *//p' | head -1)
 recent() { grep '^i ' "$file" 2>/dev/null | awk '{print $4}' | tac | awk '!seen[$0]++' | head -n 7; }
+
+clock_row() {
+    if [ "$state" = IN ]; then echo "🟢 t   IN  $account  ${elapsed:-since $since}"
+    else echo "🔴 t   OUT${account:+  (last: $account)}"; fi
+}
+
+# ── the dots ──
+# recent_dots: "account<tab>time" of the latest entries, newest first
+recent_dots() {
+    sed -n 's/^\([^;#*[:space:]].*[^[:space:]]\)  \+\([0-9.][0-9.a-z ]*\).*/\1\t\2/p' "$dots" 2>/dev/null |
+        sed 's/ *$//' | tac | awk '!seen[$0]++' | head -n 7
+}
+# today's total, added up here: hledger is slow to start on a phone
+dots_today() {
+    local tz   # t dates its entries in timelog.tz; an empty TZ would mean UTC
+    tz=$(cat "$HOME/.task/local.rc" "$HOME/.task/config/timelog.rc" 2>/dev/null | sed -n 's/^timelog\.tz *= *//p' | head -1)
+    awk -v today="$([ -n "$tz" ] && export TZ=$tz; date +%Y/%m/%d)" '
+        /^[0-9]+[\/-]/ { on = ($1 == today); next }
+        on && match($0, /  +[0-9.]/) && $0 !~ /^[;#*]/ {
+            q = substr($0, RSTART); sub(/;.*/, "", q); gsub(/ /, "", q)
+            if (q ~ /^\.+$/) h += length(q) / 4
+            else if (q ~ /s$/) h += q / 3600
+            else if (q ~ /m$/) h += q / 60
+            else if (q ~ /d$/) h += q * 24
+            else h += q
+        }
+        END { m = int(h * 60 + 0.5); if (m >= 60) printf "%dh%02dm", m / 60, m % 60; else printf "%dm", m }
+    ' "$dots" 2>/dev/null || echo 0m
+}
+is_time() { [[ "$1" =~ ^\.+$ || "$1" =~ ^[0-9]*\.?[0-9]+(s|m|h|d)?$ ]]; }
+
+log_dot() {   # account-or-alias time [comment]; asks when there's no time
+    local what=$1 time=$2; shift 2
+    until is_time "$time"; do
+        time=$(dialog text -t "$what: how long?" -i "20m, 1.5h, or a dot per 15 minutes") || return
+        time=${time// /}
+    done
+    do_t . in "$what" "$time" "$@"
+}
+
+dots_menu() {
+    local rows acct=() time=() name value a q new
+    rows=("•  dots   $(dots_today) today" "$(clock_row)")
+    while read -r name value; do
+        [ -n "$name" ] || continue
+        read -r a q _ <<< "$value"
+        is_time "$q" || q=
+        acct+=("$name") time+=("$q") rows+=("$name   ${q:-...}   ($a)")
+    done < <(t . aliases)
+    while IFS=$'\t' read -r a q; do
+        case " ${rows[*]} " in *"   $q   ($a) "*) continue ;; esac   # an alias has it already
+        acct+=("$a") time+=("$q") rows+=("$a   $q")
+    done < <(recent_dots)
+    rows+=("Other...")
+    choose "${rows[@]}" || return
+    case $pick in
+        0) dots_menu ;;
+        1) clock_menu ;;
+        $((${#rows[@]} - 1)))
+            new=$(dialog text -t "Log dots" -i "account 20m comment") || return
+            read -r a q value <<< "$new"
+            if [ -n "$q" ] && ! is_time "$q"; then value="$q${value:+ $value}" q=; fi
+            # an alias may bring its own time
+            [ -z "$q" ] && q=$(t . aliases | awk -v n="$a" '$1 == n {print $3}')
+            [ -n "$a" ] && log_dot "$a" "$q" "$value" ;;
+        *) log_dot "${acct[pick - 2]}" "${time[pick - 2]}" ;;
+    esac
+}
 
 refresh() {
     read_status
@@ -1208,12 +1297,15 @@ refresh() {
         "$P/termux-notification-remove" t-quick
         cp -f "$ICONS/.t-quick-out.png" "$ICONS/t-quick.png" 2>/dev/null
     fi
+    # the widget only looks at its icons again when it's asked to
+    "$P/am" broadcast -a com.termux.widget.ACTION_REFRESH_WIDGET \
+        -n com.termux.widget/.TermuxWidgetProvider >/dev/null 2>&1
 }
 
 # do_t: run t, toast its first line (red when it failed), then refresh
 do_t() {
     local out
-    if out=$(t "$@") && ! printf '%s' "$out" | grep -qi '^\(not clocked\|specify\|usage\)'; then
+    if out=$(t "$@") && ! printf '%s' "$out" | grep -qi '^\(not clocked\|specify\|usage\|unknown\)'; then
         toast "$(printf '%s\n' "$out" | grep -v '^$' | tail -n 1)"
     else
         toast -b red "t $1: $(printf '%s\n' "$out" | grep -v '^$' | tail -n 1)"
@@ -1227,37 +1319,42 @@ clock_in() {   # "account description..."
     do_t in "$acct" "$desc"
 }
 
+clock_menu() {
+    local a note new rows n=0 accounts=() to=
+    rows=("$(clock_row)" "•  dots   $(dots_today) today")
+    if [ "$state" = IN ]; then
+        rows+=("Clock out" "Clock out with a note..." "Comment...")
+        n=3 to="→ "
+    fi
+    for a in $(recent); do
+        [ "$state" = IN ] && [ "$a" = "$account" ] && continue
+        accounts+=("$a") rows+=("$to$a")
+    done
+    rows+=("${to}Other account...")
+    choose "${rows[@]}" || return
+    case $pick in
+        0) read_status; clock_menu; return ;;
+        1) dots_menu; return ;;
+        $((${#rows[@]} - 1)))
+            new=$(dialog text -t "Clock in" -i "account:sub description") || return
+            [ -n "$new" ] && clock_in "$new"
+            return ;;
+    esac
+    case $((n ? pick : pick + 3)) in
+        2) do_t out ;;
+        3) note=$(dialog text -t "Clock out of $account" -i "Note") || return
+           do_t out "$note" ;;
+        4) note=$(dialog text -t "Comment ($account)" -i "Comment") || return
+           [ -n "$note" ] && do_t comment "$note" ;;
+        *) clock_in "${accounts[pick - 2 - n]}" ;;
+    esac
+}
+
 case "$1" in
-    --refresh) refresh; exit 0 ;;
-    out) do_t out; refresh; exit 0 ;;
-esac
-
-OTHER="Other account..."
-if [ "$state" = IN ]; then
-    items="Clock out,Clock out with a note...,Comment..."
-    for a in $(recent); do [ "$a" != "$account" ] && items+=",→ $a"; done
-    items+=",→ $OTHER"
-    pick=$(dialog sheet -t "IN  $account, since $since" -v "$items") || { refresh; exit 0; }
-else
-    items=""
-    for a in $(recent); do items+="${items:+,}$a"; done
-    items+="${items:+,}$OTHER"
-    pick=$(dialog sheet -t "OUT  (last: ${account:-none})" -v "$items") || { refresh; exit 0; }
-fi
-pick=${pick#→ }
-
-case "$pick" in
-    "Clock out") do_t out ;;
-    "Clock out with a note...")
-        note=$(dialog text -t "Clock out of $account" -i "Note") || exit 0
-        do_t out "$note" ;;
-    "Comment...")
-        note=$(dialog text -t "Comment ($account)" -i "Comment") || exit 0
-        [ -n "$note" ] && do_t comment "$note" ;;
-    "$OTHER")
-        new=$(dialog text -t "Clock in" -i "account:sub description") || exit 0
-        [ -n "$new" ] && clock_in "$new" ;;
-    *) clock_in "$pick" ;;
+    --refresh) ;;
+    out) do_t out ;;
+    .) dots_menu ;;
+    *) clock_menu ;;
 esac
 refresh
 '''
@@ -2269,11 +2366,11 @@ class Init:
             self.note(SKIP, 't-quick', 'no ~/.task/scripts/t')
             return True
         path = Path.home() / '.shortcuts' / 'tasks' / 't-quick'
-        if path.exists():
-            if path.read_text(errors='replace') == T_QUICK_TEXT:
-                self.note(OK, 't-quick', f'{path}')
-            else:
-                self.note(WARN, 't-quick', f'{path} (not the one mobilize writes: left as it is)')
+        text = path.read_text(errors='replace') if path.exists() else None
+        if text == T_QUICK_TEXT:
+            self.note(OK, 't-quick', f'{path}')
+        elif text is not None and not is_old_script(path, text):
+            self.note(WARN, 't-quick', f'{path} (not the one mobilize writes: left as it is)')
         else:
             def write():
                 path.parent.mkdir(parents=True, exist_ok=True)

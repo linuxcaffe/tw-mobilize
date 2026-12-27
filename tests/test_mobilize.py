@@ -1,10 +1,12 @@
 """mobilize: every test runs in a fake home folder with a throwaway gittw "remote" (a bare repo
 on disk), so nothing touches ~/.task, ~/.ssh, ~/.bashrc or the network. The data URL is a
 plain path, so the SSH key and access steps are skipped; Termux is never detected."""
+import hashlib
 import importlib.util
 import io
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -1532,3 +1534,120 @@ def test_check_takes_2_7_and_warns_about_3(home, monkeypatch):
     assert ('task', mobilize.OK, '2.7.0-dev') in mobilize.checks()
     monkeypatch.setattr(mobilize, 'task_version', lambda: '3.4.1')
     assert [s for n, s, _ in mobilize.checks() if n == 'task'] == [mobilize.WARN]
+
+
+@pytest.fixture
+def t_quick(tmp_path):
+    """t-quick against a stand-in Termux and the real t; run(taps...) gives the rows each sheet showed."""
+    real_t = Path(__file__).resolve().parents[2] / 't' / 't'
+    if not real_t.exists():
+        pytest.skip('needs ~/dev/t beside this repo')
+    home, bin_ = tmp_path / 'h', tmp_path / 'b'
+    for d in (home / '.task/scripts', home / '.task/config', home / '.shortcuts/icons', bin_):
+        d.mkdir(parents=True)
+    shutil.copy(real_t, home / '.task/scripts/t')
+    (home / '.task/config/timelog.rc').write_text(
+        f'timelog.file = {home}/x.timeclock\ntimelog.timedot_file = {home}/x.timedot\n'
+        'timelog.dot-alias.dog = home:dog-walk 20m\ntimelog.dot-alias.read = leisure:reading\n')
+    for state in ('in', 'out'):
+        (home / f'.shortcuts/icons/.t-quick-{state}.png').write_text(state)
+    # a tap is the row that contains it, a text answer starts with '=', None is Back
+    (bin_ / 'termux-dialog').write_text(f'''#!{sys.executable}
+import json, pathlib, sys
+q = pathlib.Path({str(home)!r}) / 'taps'
+taps = json.loads(q.read_text())
+tap = taps.pop(0)
+q.write_text(json.dumps(taps))
+rows = sys.argv[sys.argv.index('-v') + 1].split(',') if '-v' in sys.argv else []
+with open(q.parent / 'shown', 'a') as f:
+    f.write(json.dumps(rows or sys.argv[1:]) + '\\n')
+if tap is None:
+    print(json.dumps({{'code': -2, 'text': ''}}))
+elif tap.startswith('='):
+    print(json.dumps({{'code': -1, 'text': tap[1:]}}))
+else:
+    i = next(i for i, r in enumerate(rows) if tap in r)
+    print(json.dumps({{'code': 0, 'text': rows[i], 'index': i}}))
+''')
+    for name in ('termux-toast', 'termux-notification', 'termux-notification-remove', 'am'):
+        (bin_ / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {home}/calls\n')
+    for f in bin_.iterdir():
+        f.chmod(0o755)
+    (bin_ / 'bash').symlink_to(shutil.which('bash'))
+    (bin_ / 'python3').symlink_to(sys.executable)
+    script = tmp_path / 't-quick'
+    script.write_text(mobilize.T_QUICK_TEXT)
+
+    def run(*taps, arg=''):
+        (home / 'taps').write_text(json.dumps(taps))
+        for f in ('shown', 'calls'):
+            (home / f).write_text('')
+        env = {k: v for k, v in os.environ.items() if k != 'TIMELOG'}
+        r = subprocess.run(['bash', str(script), *([arg] if arg else [])], capture_output=True, text=True,
+                           timeout=30, env={**env, 'HOME': str(home), 'T_QUICK_BIN': str(bin_)})
+        assert r.stderr == '' and json.loads((home / 'taps').read_text()) == [], r.stderr
+        run.calls = (home / 'calls').read_text()
+        return [json.loads(line) for line in (home / 'shown').read_text().splitlines()]
+    run.home = home
+    run.read = lambda name: (home / name).read_text() if (home / name).exists() else ''
+    return run
+
+
+def test_t_quick_clock(t_quick):
+    rows, _ = t_quick('Other account', '=work:kim deck')
+    assert rows[0].startswith('🔴 t   OUT') and rows[1] == '•  dots   0m today'
+    assert re.search(r'^i \S+ \S+ work:kim  +deck', t_quick.read('x.timeclock'), re.M)
+    assert t_quick.read('.shortcuts/icons/t-quick.png') == 'in'
+    assert 'ACTION_REFRESH_WIDGET' in t_quick.calls and 'IN  work:kim' in t_quick.calls
+
+    rows, _ = t_quick('→ Other', '=work:jones')
+    assert rows[0] == '🟢 t   IN  work:kim  0h00m' and rows[2:5] == ['Clock out', 'Clock out with a note...', 'Comment...']
+    rows, = t_quick('→ work:kim')
+    assert '→ work:jones' not in rows
+    t_quick('🟢', 'Comment', '=hinges')
+    assert 'hinges' in t_quick.read('x.timeclock')
+    t_quick('with a note', '=all done')
+    assert re.search(r'^o .*all done', t_quick.read('x.timeclock'), re.M)
+    assert t_quick.read('.shortcuts/icons/t-quick.png') == 'out'
+
+    rows, = t_quick('work:jones')
+    assert rows[2:] == ['work:kim', 'work:jones', 'Other account...']
+    t_quick('Clock out')
+    before = t_quick.read('x.timeclock')
+    assert before.count('\ni ') + before.startswith('i ') == before.count('\no ')
+    t_quick(None)
+    assert t_quick.read('x.timeclock') == before
+
+
+def test_t_quick_dots(t_quick):
+    t_quick('Other account', '=work:kim')
+    clock = t_quick.read('x.timeclock')
+    _, rows = t_quick('dots', 'dog')
+    assert rows == ['•  dots   0m today', '🟢 t   IN  work:kim  0h00m', 'dog   20m   (home:dog-walk)',
+                    'read   ...   (leisure:reading)', 'Other...']
+    t_quick('read', '=soon', '=1.5 h', arg='.')
+    t_quick('Other', '=home:smoke . on the porch, twice', arg='.')
+    t_quick('Other', '=dog with rex', arg='.')
+    t_quick('Other', '=home:sundries', '=..', arg='.')
+    t_quick('home:smoke   .', arg='.')
+    dots = [line for line in t_quick.read('x.timedot').splitlines() if line][1:]
+    assert dots == ['home:dog-walk  20m', 'leisure:reading  1.5h', 'home:smoke  .    ; on the porch, twice',
+                    'home:dog-walk  20m    ; with rex', 'home:sundries  ..', 'home:smoke  .']
+    rows, _ = t_quick('🟢', None, arg='.')
+    assert rows[0] == '•  dots   3h10m today'
+    assert rows[4:] == ['home:smoke   .', 'home:sundries   ..', 'leisure:reading   1.5h', 'Other...']
+    assert t_quick.read('x.timeclock') == clock, 'the clock keeps running'
+    if shutil.which('hledger'):
+        r = subprocess.run(['hledger', '-f', str(t_quick.home / 'x.timedot'), 'bal', '-N'], capture_output=True, text=True)
+        assert r.returncode == 0 and 'home:sundries' in r.stdout
+
+
+def test_init_updates_the_t_quick_it_once_wrote(home, tmp_path, monkeypatch):
+    monkeypatch.setenv('TERMUX_VERSION', '0.118')
+    old = '#!/bin/sh\n# an older t-quick\n'
+    monkeypatch.setitem(mobilize.OLD_SCRIPTS, 't-quick', {hashlib.sha256(old.encode()).hexdigest()})
+    for path, text in (('.task/scripts/t', ''), ('.shortcuts/tasks/t-quick', old)):
+        (home / path).parent.mkdir(parents=True, exist_ok=True)
+        (home / path).write_text(text)
+    assert _termux_init([]).step_t_quick()
+    assert (home / '.shortcuts/tasks/t-quick').read_text() == mobilize.T_QUICK_TEXT
