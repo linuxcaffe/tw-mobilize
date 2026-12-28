@@ -1105,6 +1105,24 @@ def test_hooks_overlooks_the_sequence_prefixes(home, remote):
         'on-add_aa-wikitags.py', 'on-add_zz-gittw.py', 'on-exit_gittw.py']
 
 
+def test_hooks_add_and_drop_change_the_list(home, remote, capsys):
+    files = dict(SEED)
+    files.update({f'hooks/on-add_{a}.py': '#!/bin/sh\n' for a in ('auto', 'agenda', 'need-priority')})
+    init('--data', remote(files))
+    rc = lambda: mobilize.read_rc(home / '.task' / 'local.rc').get('mobilize.hooks')
+    links = lambda: sorted(p.name for p in (home / '.task' / 'hooks.d' / 't1').iterdir())
+    assert mobilize.main(['hooks', '--add', 'auto']) == 0 and rc() is None     # every hook runs: don't narrow it
+    assert mobilize.main(['hooks', '--drop', 'auto']) == 2 and rc() is None
+    mobilize.main(['hooks', '--set', 'need-priority'])
+    assert mobilize.main(['hooks', '--add', 'auto, need-priority,agenda']) == 0
+    assert rc() == 'need-priority, auto, agenda' and len(links()) == 3
+    assert mobilize.main(['hooks', '--drop', 'agenda,need-priority']) == 0
+    assert rc() == 'auto' and links() == ['on-add_auto.py']
+    capsys.readouterr()
+    assert mobilize.main(['hooks', '--drop', 'nope']) == 0 and "'nope' isn't in the list: auto" in capsys.readouterr().out
+    assert mobilize.main(['hooks', '--drop', 'auto']) == 2 and rc() == 'auto'  # none would mean every hook
+
+
 def test_hooks_all_goes_back_to_every_hook(home, remote):
     files = dict(SEED)
     files['hooks/on-exit_gittw.py'] = '#!/bin/sh\n'

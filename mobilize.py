@@ -22,11 +22,12 @@ Commands
                                   of ~/.task, and time each against no hooks. Never
                                   touches your tasks or your hooks' real files.
   mobilize stations               The stations mobilize.rc knows about.
-  mobilize hooks [--set APPS | --all]
+  mobilize hooks [--set APPS | --add APPS | --drop APPS | --all]
                                   Which hooks this station runs. --set need-priority,gittw
                                   writes local.rc (mobilize.hooks, hooks.location, hooks = on)
                                   and builds ~/.task/hooks.d/<station>/: links to just those
-                                  apps' hooks. --all goes back to every hook. No option:
+                                  apps' hooks. --add auto and --drop auto change the list
+                                  without retyping it. --all goes back to every hook. No option:
                                   rebuild the folder from local.rc (after a pull brings new
                                   hooks) and list it.
   mobilize android [--list]       A phone's own settings, which Termux can't change: run
@@ -63,7 +64,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-__version__ = '0.11.2'
+__version__ = '0.12.0'
 # The nb-plugin `nb tw` (tw-nb-interop): the nbnotes hook and the tasknotes notebook need it
 TW_NB_PLUGIN_URL = 'https://raw.githubusercontent.com/linuxcaffe/nb-plugins/main/tw.nb-plugin'
 
@@ -3195,7 +3196,7 @@ def set_local(updates, comment=None):
     path.write_text('\n'.join(out) + '\n')
 
 
-def hooks(set_=None, all_=False, out=print):
+def hooks(set_=None, all_=False, out=print, add=None, drop=None):
     rc = read_rc(local_rc())
     station = rc.get('gittw.device')
     if not station:
@@ -3209,6 +3210,20 @@ def hooks(set_=None, all_=False, out=print):
             shutil.rmtree(folder)
         out(f'{station} runs every hook in {task_dir() / "hooks"} again (hooks.location removed from local.rc)')
         return 0
+    if add is not None or drop is not None:
+        now = _list(rc.get('mobilize.hooks'))
+        if not now:           # a list of just these would switch every other hook off
+            out(f'{station} runs every hook in {task_dir() / "hooks"}, so there is no list to change. '
+                'Choose some: mobilize hooks --set need-priority,gittw')
+            return 0 if drop is None else 2
+        apps = list(dict.fromkeys(now + _list(add))) if drop is None else [a for a in now if a not in _list(drop)]
+        for a in _list(drop):
+            if a not in now:
+                out(f"  warn: {a!r} isn't in the list: {', '.join(now)}")
+        if not apps:          # an empty list means every hook
+            out('That would leave none. For no hooks, set hooks = off in local.rc; for every hook, --all')
+            return 2
+        set_ = ', '.join(apps)
     if set_ is not None:
         apps = _list(set_)
         set_local({'mobilize.hooks': ', '.join(apps), 'hooks.location': shown, 'hooks': 'on'},
@@ -3283,6 +3298,8 @@ def main(argv=None):
     h = sub.add_parser('hooks', help='which hooks this station runs')
     g = h.add_mutually_exclusive_group()
     g.add_argument('--set', metavar='APPS', help='comma-separated app names (need-priority,gittw,…)')
+    g.add_argument('--add', metavar='APPS', help='add these to the list')
+    g.add_argument('--drop', metavar='APPS', help='take these off the list')
     g.add_argument('--all', action='store_true', help='every hook again')
     d = sub.add_parser('android', help="walk through Android's settings for Termux (opens each screen)")
     d.add_argument('--list', action='store_true', help='just print the steps')
@@ -3294,7 +3311,7 @@ def main(argv=None):
     if a.cmd == 'stations':
         return show_stations()
     if a.cmd == 'hooks':
-        return hooks(a.set, a.all)
+        return hooks(a.set, a.all, add=a.add, drop=a.drop)
     if a.cmd == 'android':
         return android(a.list)
     if a.cmd == 'check':

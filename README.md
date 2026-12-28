@@ -34,7 +34,7 @@ that's Termux, not mobilize. Run `termux-change-repo` (pick a mirror group near 
 `pkg upgrade`, then the three lines again. Termux is a rolling release: a long-unused install needs
 upgrading before it installs anything.
 
-**Status: 0.11.1, in daily use on one phone** (`s5`, since 2026-10-22). Commands: `init`, `check`
+**Status: 0.12.0, in daily use on one phone** (`s5`, since 2026-10-22). Commands: `init`, `check`
 (`--hooks`: the hook pre-test), `hooks` (each station's chosen hooks), `android` (the phone's own
 settings, step by step), `stations`, `-e`; tested with pytest in a fake home folder. The Termux launcher
 restarts tw-web when it dies, and opening Termux starts it. With nb installed, `init` also adds
@@ -53,7 +53,8 @@ setting up the first phone (2026-10-21/22): "Problems found" is the record.
   ends with `include ~/.task/local.rc`. `local.rc` is untracked and holds what this station is.
 - **Each station chooses its hooks:** `mobilize hooks --set need-priority,time-defaults,gittw` writes
   `mobilize.hooks`, `hooks.location` and `hooks = on` into `local.rc`, and builds `~/.task/hooks.d/<station>/`
-  (links to just those apps' hooks; gitignored) for 2.6.2's `hooks.location`. `mobilize hooks` rebuilds it
+  (links to just those apps' hooks; gitignored) for 2.6.2's `hooks.location`. `--add auto` and
+  `--drop auto` change the list without retyping it (0.12.0). `mobilize hooks` rebuilds the folder
   after a pull brings new hooks, `--all` goes back to every hook, and `check --hooks` tests the chosen set.
   An app installed on one station is installed on all (it's in the shared `~/.task`); `tw -l` marks
   `[~]` one whose hooks this station doesn't run, and `platforms=` in an app's `.meta` notes one that
