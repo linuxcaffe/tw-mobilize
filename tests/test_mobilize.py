@@ -1667,3 +1667,22 @@ def test_t_quick_opens_on_the_side_it_was_left_on(t_quick):
     assert icon() == 'out'
     rows, = t_quick(None)
     assert rows[0].startswith('🔴 t   OUT')
+
+
+def test_init_puts_the_fleets_man_pages_on_manpath_once(tmp_path, monkeypatch):
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('TW_TASK_DIR', str(tmp_path / '.task'))
+    monkeypatch.delenv('MANPATH', raising=False)
+    bashrc = tmp_path / '.bashrc'
+    bashrc.write_text('# export MANPATH="$MANPATH:$HOME/.task/docs/man"\n')
+    init = _termux_init([])
+    assert not mobilize.man_finds_fleet(), 'a commented line is not one'
+    assert init.step_manpath() and init.step_manpath()
+    assert bashrc.read_text().count('\nexport MANPATH="$MANPATH:$HOME/.task/docs/man"\n') == 1
+    r = subprocess.run(['bash', '-c', '. ~/.bashrc; echo "$MANPATH"'], capture_output=True, text=True)
+    assert r.stdout == f':{tmp_path}/.task/docs/man\n', 'the leading colon keeps the system folders'
+
+    bashrc.unlink()
+    assert not mobilize.man_finds_fleet()
+    monkeypatch.setenv('MANPATH', f':{tmp_path}/.task/docs/man')
+    assert mobilize.man_finds_fleet(), 'set somewhere else, e.g. ~/.profile'

@@ -10,7 +10,7 @@ Commands
                                   Set up this station, one step at a time: packages,
                                   Taskwarrior 2.6.2, an SSH key, the clone of your
                                   gittw repo and where it pushes, ~/.taskrc, local.rc,
-                                  missing state files, PATH, mobilize.rc, tw-web and
+                                  missing state files, PATH, MANPATH, mobilize.rc, tw-web and
                                   (Termux) a launcher, nb's quick-note buttons and m-sync. Each step looks first and does
                                   only what's missing, so it's safe to run again.
                                   Nothing is deleted: what's in the way is moved
@@ -63,7 +63,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-__version__ = '0.11.0'
+__version__ = '0.11.1'
 # The nb-plugin `nb tw` (tw-nb-interop): the nbnotes hook and the tasknotes notebook need it
 TW_NB_PLUGIN_URL = 'https://raw.githubusercontent.com/linuxcaffe/nb-plugins/main/tw.nb-plugin'
 
@@ -284,6 +284,24 @@ def web_up(port=WEB_PORT):
             return True
     except OSError:
         return False
+
+
+def man_dir():
+    """Where the fleet's man pages go (tw 2.20.0)."""
+    return task_dir() / 'docs' / 'man'
+
+
+def man_finds_fleet():
+    """Is man_dir() on MANPATH, here or in new shells (~/.bashrc)? Over ssh a command runs without .bashrc."""
+    if str(man_dir()) in os.environ.get('MANPATH', '').split(os.pathsep):
+        return True
+    try:
+        lines = (Path.home() / '.bashrc').read_text().splitlines()
+    except OSError:
+        return False
+    names = [str(man_dir()), str(man_dir()).replace(str(Path.home()), '$HOME', 1),
+             str(man_dir()).replace(str(Path.home()), '~', 1)]
+    return any('MANPATH' in l and not l.lstrip().startswith('#') and any(n in l for n in names) for l in lines)
 
 
 def append(path, text):
@@ -2139,6 +2157,17 @@ class Init:
                         lambda: append(bashrc, f'\n# Taskwarrior fleet scripts (tw, gittw, mobilize…)\n'
                                                f'export PATH="{shown}:$PATH"\n'))
 
+    def step_manpath(self):
+        bashrc = Path.home() / '.bashrc'
+        if man_finds_fleet():
+            self.note(OK, 'MANPATH', f'man looks in {man_dir()}')
+            return True
+        inside = man_dir().is_relative_to(Path.home())
+        shown = f'$HOME/{man_dir().relative_to(Path.home())}' if inside else str(man_dir())
+        return self.act('MANPATH', f'{bashrc}: man also looks in {shown} (man vit; new shells)',
+                        lambda: append(bashrc, f"\n# The fleet's man pages (the empty start keeps the system's)\n"
+                                               f'export MANPATH="$MANPATH:{shown}"\n'))
+
     def step_mobilize_rc(self):
         path = mobilize_rc()
         if not path.exists():
@@ -2568,7 +2597,7 @@ class Init:
 
     def run(self):
         steps = [self.step_identity, self.step_packages, self.step_task, self.step_key, self.step_clone,
-                 self.step_push, self.step_git_identity, self.step_merge_driver, self.step_taskrc, self.step_local_rc, self.step_state_files, self.step_hooks, self.step_path,
+                 self.step_push, self.step_git_identity, self.step_merge_driver, self.step_taskrc, self.step_local_rc, self.step_state_files, self.step_hooks, self.step_path, self.step_manpath,
                  self.step_mobilize_rc, self.step_commit, self.step_web, self.step_launcher,
                  self.step_icon, self.step_autostart, self.step_nb, self.step_nb_plugins, self.step_m_sync, self.step_collect, self.step_hledger_web, self.step_t_quick]
         self.out(f'mobilize init{" (dry run: nothing changes)" if self.dry else ""}')
@@ -2712,6 +2741,10 @@ def checks():
         add('PATH', WARN, f'{d / "scripts"} is not on PATH here (tw, gittw, mobilize)')
     else:
         add('PATH', OK, f'{d / "scripts"}')
+    if man_finds_fleet():
+        add('MANPATH', OK, f'{man_dir()}')
+    elif shutil.which('man'):
+        add('MANPATH', WARN, f"man doesn't look in {man_dir()} (man vit, man taskopen): mobilize init adds it")
 
     st = stations()
     if not mobilize_rc().exists():
