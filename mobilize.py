@@ -3160,12 +3160,12 @@ def edit(which='shared', out=print):
 
 def hook_files(apps, hdir=None):
     """The hook files in ~/.task/hooks belonging to apps (names like need-priority, or file names).
-    aa- in a file name only makes it run first (on-add_aa-wikitags.py)."""
+    aa- and zz- in a file name only make it run first or last (CONVENTIONS section 5): on-add_zz-gittw.py is gittw."""
     hdir = hdir or task_dir() / 'hooks'
     out = []
     for p in sorted(hdir.glob('on-*')):
         for app in apps:
-            if p.name == app or re.match(r'^on-(add|modify|exit|launch)[_-](?:aa-)?%s\.[a-z]+$' % re.escape(app), p.name):
+            if p.name == app or re.match(r'^on-(add|modify|exit|launch)[_-](?:(?:aa|zz)-)?%s\.[a-z]+$' % re.escape(app), p.name):
                 out.append(p)
                 break
     return out
