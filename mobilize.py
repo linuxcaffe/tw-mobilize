@@ -63,7 +63,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-__version__ = '0.11.1'
+__version__ = '0.11.2'
 # The nb-plugin `nb tw` (tw-nb-interop): the nbnotes hook and the tasknotes notebook need it
 TW_NB_PLUGIN_URL = 'https://raw.githubusercontent.com/linuxcaffe/nb-plugins/main/tw.nb-plugin'
 
@@ -3159,12 +3159,13 @@ def edit(which='shared', out=print):
 
 
 def hook_files(apps, hdir=None):
-    """The hook files in ~/.task/hooks belonging to apps (names like need-priority, or file names)."""
+    """The hook files in ~/.task/hooks belonging to apps (names like need-priority, or file names).
+    aa- in a file name only makes it run first (on-add_aa-wikitags.py)."""
     hdir = hdir or task_dir() / 'hooks'
     out = []
     for p in sorted(hdir.glob('on-*')):
         for app in apps:
-            if p.name == app or re.match(r'^on-(add|modify|exit|launch)[_-]%s\.[a-z]+$' % re.escape(app), p.name):
+            if p.name == app or re.match(r'^on-(add|modify|exit|launch)[_-](?:aa-)?%s\.[a-z]+$' % re.escape(app), p.name):
                 out.append(p)
                 break
     return out

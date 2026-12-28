@@ -1093,6 +1093,15 @@ def test_hooks_set_again_replaces_lines_and_drops_stale_links(home, remote):
     assert text.count('mobilize.hooks') == 1 and text.count('hooks.location') == 1
 
 
+def test_hooks_finds_one_named_to_run_first(home, remote):
+    """on-add_aa-wikitags.py (wikitags 1.1.0) is still the app wikitags"""
+    files = dict(SEED)
+    files.update({'hooks/on-add_aa-wikitags.py': '#!/bin/sh\n', 'hooks/on-add_aa-other.py': '#!/bin/sh\n'})
+    init('--data', remote(files))
+    assert mobilize.main(['hooks', '--set', 'wikitags']) == 0
+    assert [p.name for p in (home / '.task' / 'hooks.d' / 't1').iterdir()] == ['on-add_aa-wikitags.py']
+
+
 def test_hooks_all_goes_back_to_every_hook(home, remote):
     files = dict(SEED)
     files['hooks/on-exit_gittw.py'] = '#!/bin/sh\n'
