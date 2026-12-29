@@ -1716,3 +1716,15 @@ def test_init_puts_the_fleets_man_pages_on_manpath_once(tmp_path, monkeypatch):
     assert not mobilize.man_finds_fleet()
     monkeypatch.setenv('MANPATH', f':{tmp_path}/.task/docs/man')
     assert mobilize.man_finds_fleet(), 'set somewhere else, e.g. ~/.profile'
+
+
+@pytest.mark.parametrize('mark', ['', '#'])
+def test_init_leaves_the_include_to_tws_apps_rc(home, remote, capsys, mark):
+    url = remote()
+    init('--data', url)
+    config = home / '.task' / 'config'
+    line = 'include ~/.task/config/mobilize.rc\n'
+    (config / 'included.rc').write_text((config / 'included.rc').read_text().replace(line, ''))
+    (config / 'apps.rc').write_text('# Written by tw\n' + mark + line)
+    init('--data', url)
+    assert 'mobilize.rc' not in (config / 'included.rc').read_text()

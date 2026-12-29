@@ -64,7 +64,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-__version__ = '0.12.0'
+__version__ = '0.12.1'
 # The nb-plugin `nb tw` (tw-nb-interop): the nbnotes hook and the tasknotes notebook need it
 TW_NB_PLUGIN_URL = 'https://raw.githubusercontent.com/linuxcaffe/nb-plugins/main/tw.nb-plugin'
 
@@ -2185,7 +2185,9 @@ class Init:
             self.note(OK, 'mobilize.rc', f'knows {self.station}')
         inc = task_dir() / 'config' / 'included.rc'
         host = inc if inc.exists() else task_dir() / '.taskrc'
-        if host.exists() and not any(raw.endswith('mobilize.rc') for f, n, raw, t in includes(host)):
+        apps = task_dir() / 'config' / 'apps.rc'      # tw 2.29.0 includes its apps' configs there; # in front is off
+        listed = apps.exists() and re.search(r'^#?include\s+\S*/mobilize\.rc\s*$', apps.read_text(), re.M)
+        if host.exists() and not listed and not any(raw.endswith('mobilize.rc') for f, n, raw, t in includes(host)):
             self.act('mobilize.rc', f'{host.name} includes it',
                      lambda: append(host, 'include ~/.task/config/mobilize.rc\n'))
             self.shared.append(host)
